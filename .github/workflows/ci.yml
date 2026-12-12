@@ -11,7 +11,6 @@ jobs:
   build:
     runs-on: ubuntu-latest
     env:
-      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
       NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
       NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
       SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
@@ -36,6 +35,9 @@ jobs:
         run: npm run qa:founder-costs
 
       - name: Check env secrets presence (debug)
+        # Check configuration without putting the actual key in a runner process.
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY != '' && 'present' || '' }}
         run: |
           set -e
           VARS="OPENAI_API_KEY NEXT_PUBLIC_SUPABASE_URL NEXT_PUBLIC_SUPABASE_ANON_KEY SUPABASE_SERVICE_ROLE_KEY STRIPE_SECRET_KEY STRIPE_PRICE_PREMIUM STRIPE_PRICE_ANNUAL STRIPE_WEBHOOK_SECRET"

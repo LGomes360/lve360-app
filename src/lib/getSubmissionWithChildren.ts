@@ -22,15 +22,16 @@ export type SubmissionWithChildren = SubmissionRow & {
   hormones: SubmissionHormoneRow[];
 };
 
-export async function getSubmissionWithChildren(submissionId: string): Promise<SubmissionWithChildren> {
+export async function getSubmissionWithChildren(submissionId: string, requiredOwnerId?: string): Promise<SubmissionWithChildren> {
   if (!submissionId) throw new Error("submissionId is required");
 
   // Fetch the parent submission
-  const { data: submission, error: parentErr } = await supabaseAdmin
+  const query = supabaseAdmin
     .from("submissions")
     .select("*")
-    .eq("id", submissionId)
-    .single();
+    .eq("id", submissionId);
+  if (requiredOwnerId !== undefined) query.eq("user_id", requiredOwnerId);
+  const { data: submission, error: parentErr } = await query.single();
 
   if (parentErr) {
     throw new Error(`Failed to fetch submission ${submissionId}: ${parentErr.message}`);

@@ -6,6 +6,8 @@ import { callOpenAI, type ChatMsg, type JsonSchemaResponseFormat, type Normalize
 import { candidateModels, taskProfile, type AiTask } from "@/lib/ai/modelConfig";
 import { estimatedCostUsd } from "@/lib/ai/modelPricing";
 
+export { listAvailableModels } from "@/lib/openai";
+
 type GenerateAiOptions = {
   task: AiTask;
   messages: ChatMsg[] | string;
@@ -25,23 +27,29 @@ function safetyIdentifier(userId?: string | null) {
 }
 
 function errorCode(error: unknown) {
-  if (!error || typeof error !== "object") return "unknown_error";
-  const candidate = error as { code?: unknown; status?: unknown; name?: unknown };
-  return String(candidate.code ?? candidate.status ?? candidate.name ?? "unknown_error").slice(0, 120);
+  // SDK error bodies, codes, and messages may echo sensitive request data.
+  if (error instanceof Error && /timeout|timed out/i.test(error.message)) return "timeout";
+  const status = (error as { status?: unknown } | null)?.status;
+  return typeof status === "number" && Number.isInteger(status) && status >= 400 && status <= 599
+    ? `http_${status}` : "generation_failed";
 }
 
 async function recordGeneration(row: Record<string, unknown>) {
   try {
     const { error } = await getSupabaseAdmin().from("ai_generation_ledger").insert(row);
-    if (error) console.warn("[ai.gateway] usage ledger write failed", error.message);
-  } catch (error) {
-    // Generation must remain available during migration rollout or a transient ledger outage.
-    console.warn("[ai.gateway] usage ledger unavailable", error);
+    if (!error) return true;
+  } catch {
+    // Never emit the database error or row, even during a migration.
   }
+  console.warn("[ai.gateway] usage ledger write failed");
+  return false;
 }
+
+export class ProbeLedgerError extends Error {}
 
 export async function generateAI(options: GenerateAiOptions): Promise<NormalizedLLMResponse> {
   const profile = taskProfile(options.task);
+  const probe = options.task === "model_probe_mini" || options.task === "model_probe_main";
   const models = candidateModels(profile.capability);
   const requestedModel = models[0];
   const contextHash = stableHash({
@@ -57,6 +65,7 @@ export async function generateAI(options: GenerateAiOptions): Promise<Normalized
       const response = await callOpenAI(model, options.messages, {
         maxTokens: options.maxTokens,
         timeoutMs: options.timeoutMs,
+        singleAttempt: probe,
         temperature: options.temperature,
         reasoningEffort: profile.reasoningEffort,
         safetyIdentifier: safetyIdentifier(options.userId),
@@ -65,7 +74,7 @@ export async function generateAI(options: GenerateAiOptions): Promise<Normalized
       const modelUsed = response.modelUsed || response.model || model;
       const usage = response.usage;
 
-      await recordGeneration({
+      const recorded = await recordGeneration({
         user_id: options.userId ?? null,
         task: options.task,
         capability: profile.capability,
@@ -84,14 +93,18 @@ export async function generateAI(options: GenerateAiOptions): Promise<Normalized
         estimated_cost_usd: estimatedCostUsd(modelUsed, response.usage),
       });
 
+      // Keep member generation available during ledger outages. A diagnostic
+      // must not report success when the accounting check failed.
+      if (probe && !recorded) throw new ProbeLedgerError();
       return response;
     } catch (error) {
+      if (error instanceof ProbeLedgerError) throw error;
       lastError = error;
-      console.warn(`[ai.gateway] ${options.task} failed with ${model}`, error);
+      console.warn("[ai.gateway] generation failed", options.task, errorCode(error));
     }
   }
 
-  await recordGeneration({
+  const recorded = await recordGeneration({
     user_id: options.userId ?? null,
     task: options.task,
     capability: profile.capability,
@@ -105,6 +118,7 @@ export async function generateAI(options: GenerateAiOptions): Promise<Normalized
     error_code: errorCode(lastError),
   });
 
-  throw lastError || new Error(`No model is configured for ${options.task}`);
+  if (probe && !recorded) throw new ProbeLedgerError();
+  throw new Error(errorCode(lastError));
 }
 

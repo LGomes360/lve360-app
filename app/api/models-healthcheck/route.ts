@@ -1,89 +1,72 @@
-/* eslint-disable no-console */
+import { NextResponse } from "next/server";
+import { authorizePaidTest, diagnosticFounder } from "@/lib/ai/founderDiagnostics";
+import { generateAI, listAvailableModels, ProbeLedgerError } from "@/lib/ai/gateway";
+import { resolvedModels } from "@/lib/ai/modelConfig";
+
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
-import { NextResponse } from "next/server";
-import OpenAI from "openai";
-
-type CallOpenAI = typeof import("@/lib/openai").callOpenAI;
-
-async function pingModel(model: string, callOpenAI: CallOpenAI) {
-  try {
-    // Single-string input works for both families via our wrapper.
-    const res = await callOpenAI(model, "Reply exactly: ok", {
-      maxTokens: 256,
-      timeoutMs: 10_000,
-      reasoningEffort: "low",
-    });
-    const sample = (res.text || "").trim().toLowerCase();
-    const ok = sample.includes("ok");
-    return {
-      model,
-      ok,
-      used: res.modelUsed ?? model,
-      prompt_tokens: res.usage?.prompt_tokens ?? null,
-      completion_tokens: res.usage?.completion_tokens ?? null,
-      error: ok ? null : "[healthcheck] empty or mismatched text",
-      sample: ok ? "ok" : res.text,
-    };
-  } catch (e: any) {
-    return {
-      model,
-      ok: false,
-      used: null,
-      prompt_tokens: null,
-      completion_tokens: null,
-      error: e?.message || String(e),
-    };
-  }
+function disabled() {
+  const vercelEnvironment = process.env.VERCEL_ENV;
+  return vercelEnvironment === "production" ||
+    (vercelEnvironment !== "preview" && process.env.NODE_ENV === "production");
 }
 
 export async function GET() {
-  const vercelEnvironment = process.env.VERCEL_ENV;
-  const isProduction = vercelEnvironment === "production"
-    || (!vercelEnvironment && process.env.NODE_ENV === "production");
-  if (isProduction) {
+  if (disabled() || !(await diagnosticFounder())) {
     return NextResponse.json({ error: "not_found" }, { status: 404 });
   }
 
-  const [{ callOpenAI }, { resolvedModels }] = await Promise.all([
-    import("@/lib/openai"),
-    import("@/lib/ai/modelConfig"),
-  ]);
-  const key_present = Boolean(process.env.OPENAI_API_KEY);
-  const resolved = resolvedModels();
+  const key_present = Boolean(process.env.OPENAI_API_KEY?.trim());
   let available_latest_models: string[] = [];
   let model_catalog_error: string | null = null;
-
   if (key_present) {
     try {
-      const models = await new OpenAI({ apiKey: process.env.OPENAI_API_KEY }).models.list();
-      available_latest_models = models.data
-        .map((model) => model.id)
+      available_latest_models = (await listAvailableModels())
         .filter((id) => /^gpt-5\.(4|5|6)(-|$)/.test(id))
         .sort();
-    } catch (error) {
-      model_catalog_error = error instanceof Error ? error.message : String(error);
+    } catch {
+      model_catalog_error = "catalog_unavailable";
     }
   }
-
-  const [mini, main] = await Promise.all([
-    pingModel(resolved.MINI, callOpenAI),
-    pingModel(resolved.MAIN, callOpenAI),
-  ]);
-
-  const ok = mini.ok && main.ok && key_present;
-
   return NextResponse.json({
-    ok,
-    mini,
-    main,
-    resolved: {
-      MAIN: resolved.MAIN,
-      MINI: resolved.MINI,
-    },
-    available_latest_models,
-    model_catalog_error,
-    key_present,
-  });
+    probe: "not_run", key_present, resolved: resolvedModels(), available_latest_models, model_catalog_error,
+  }, { headers: { "Cache-Control": "private, no-store" } });
+}
+
+async function pingModel(task: "model_probe_mini" | "model_probe_main", userId: string) {
+  try {
+    const response = await generateAI({
+      task, userId, messages: "Reply exactly: ok", maxTokens: 256, timeoutMs: 10_000,
+    });
+    const ok = response.text.trim().toLowerCase() === "ok";
+    return {
+      ok, used: response.modelUsed,
+      prompt_tokens: response.usage?.prompt_tokens ?? null,
+      completion_tokens: response.usage?.completion_tokens ?? null,
+      error: ok ? null : "unexpected_response",
+    };
+  } catch (error) {
+    if (error instanceof ProbeLedgerError) throw error;
+    return { ok: false, error: "probe_failed" };
+  }
+}
+
+export async function POST(request: Request) {
+  if (disabled()) return NextResponse.json({ error: "not_found" }, { status: 404 });
+  const founder = await authorizePaidTest(request, "model-probe");
+  if (typeof founder !== "string") return founder;
+  const key_present = Boolean(process.env.OPENAI_API_KEY?.trim());
+  if (!key_present) return NextResponse.json({ ok: false, key_present }, { status: 503 });
+
+  try {
+    // Do not start a second paid request if accounting failed on the first.
+    const mini = await pingModel("model_probe_mini", founder);
+    const main = await pingModel("model_probe_main", founder);
+    const ok = mini.ok && main.ok && key_present;
+    return NextResponse.json({ ok, mini, main, resolved: resolvedModels(), key_present },
+      { headers: { "Cache-Control": "private, no-store" } });
+  } catch {
+    return NextResponse.json({ ok: false, error: "accounting_unavailable" }, { status: 503 });
+  }
 }

@@ -196,8 +196,8 @@ export async function getOrCreateWeeklySynthesis(userId: string, context: Weekly
     }).eq("id", claimed.id).select("*").single();
     if (error) throw error;
     return rowToSynthesis(data as WeeklySynthesisRow, context.history.length);
-  } catch (error) {
-    console.warn("[weekly-synthesis] generation unavailable; using saved fallback", error);
+  } catch {
+    console.warn("[weekly-synthesis] generation unavailable; using saved fallback");
     const { data, error: updateError } = await admin.from("ai_weekly_syntheses")
       .update({ generation_status: "failed", updated_at: new Date().toISOString() })
       .eq("id", claimed.id).select("*").single();

@@ -1066,9 +1066,9 @@ export async function generateCoachAnswer(userId: string, question: string, cont
       temperature: 0.2,
     });
     firstProposal = parseStructuredCoachAnswer(response.text, context.intent, validSourceIds, allowedNames);
-  } catch (error) {
+  } catch {
     fallbackReason = "model_unavailable";
-    console.warn("[coach.generation] model unavailable; using grounded fallback", error);
+    console.warn("[coach.generation] model unavailable; using grounded fallback");
   }
 
   if (firstProposal) {
@@ -1102,9 +1102,9 @@ export async function generateCoachAnswer(userId: string, question: string, cont
       } else {
         fallbackReason = "repair_failed";
       }
-    } catch (error) {
+    } catch {
       fallbackReason = "repair_failed";
-      console.warn("[coach.generation] bounded repair unavailable; using grounded fallback", error);
+      console.warn("[coach.generation] bounded repair unavailable; using grounded fallback");
     }
   }
 

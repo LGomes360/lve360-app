@@ -8,6 +8,7 @@
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "qa:founder-costs": "node --experimental-strip-types src/_tests_/founderAiCosts.assert.ts",
+    "qa:ai-gateway": "node src/_tests_/aiGatewayBoundary.assert.mjs && node src/_tests_/aiDiagnostics.assert.mjs && npm run qa:pr99 && npm run qa:pr148",
     "qa:env": "node scripts/check-env.mjs",
     "qa:imported-health": "node --experimental-strip-types src/_tests_/importedHealthContext.assert.ts && node src/_tests_/importedHealthArchitecture.assert.mjs",
     "qa:blueprint-overview": "node --experimental-strip-types src/_tests_/blueprintWellnessOverview.assert.ts && node src/_tests_/blueprintWellnessOverviewArchitecture.assert.mjs",
