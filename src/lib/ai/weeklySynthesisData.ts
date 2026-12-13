@@ -2,7 +2,7 @@ import "server-only";
 
 import { createHash } from "node:crypto";
 
-import { generateAI } from "@/lib/ai/gateway";
+import { generateAI, parseGeneration } from "@/lib/ai/gateway";
 import { getSupabaseAdmin } from "@/lib/supabaseAdmin";
 import {
   deterministicWeeklySynthesis,
@@ -186,7 +186,7 @@ export async function getOrCreateWeeklySynthesis(userId: string, context: Weekly
       temperature: 0.2,
       responseFormat: WEEKLY_SYNTHESIS_RESPONSE_FORMAT,
     });
-    const generated = parseGeneratedWeeklySynthesis(response.text, context);
+    const generated = await parseGeneration(response, text => parseGeneratedWeeklySynthesis(text, context));
     const content = generated ?? fallback;
     const { data, error } = await admin.from("ai_weekly_syntheses").update({
       ...rowValues(userId, context.experiment.id, contextHash, content),

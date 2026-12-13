@@ -111,6 +111,7 @@ export async function POST() {
       temperature: 0.4,
     });
 
+    await result.finish(Boolean(result.text.trim()));
     const summary = result.text.trim() || "No summary generated.";
     const { error: insertError } = await admin.from("ai_summaries").insert({
       user_id: userId,

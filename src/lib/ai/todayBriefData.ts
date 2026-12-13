@@ -3,7 +3,7 @@ import "server-only";
 import { createHash } from "node:crypto";
 
 import { identityLabel, type WeeklyExperiment } from "@/lib/activation";
-import { generateAI } from "@/lib/ai/gateway";
+import { generateAI, parseGeneration } from "@/lib/ai/gateway";
 import { getCurrentBlueprintContext, getExperimentBlueprintContexts } from "@/lib/currentBlueprintContext";
 import { normalizeMemberReportedContext } from "@/lib/memberReportedContext";
 import { getSupabaseAdmin } from "@/lib/supabaseAdmin";
@@ -267,7 +267,7 @@ export async function getOrCreateTodayBrief(userId: string, localDate: string): 
       timeoutMs: 20_000,
       temperature: 0.2,
     });
-    const generated = parseGeneratedTodayBrief(response.text, context);
+    const generated = await parseGeneration(response, text => parseGeneratedTodayBrief(text, context));
     const content = generated ?? fallback;
     const { data, error } = await admin
       .from("ai_today_briefs")

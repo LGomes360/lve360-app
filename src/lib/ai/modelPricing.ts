@@ -22,13 +22,13 @@ export const MODEL_PRICES: Readonly<Record<string, ModelPrice>> = Object.freeze(
 });
 
 export function modelPrice(model: string) {
-  const exact = MODEL_PRICES[model];
+  const exact = Object.prototype.hasOwnProperty.call(MODEL_PRICES, model) ? MODEL_PRICES[model] : undefined;
   if (exact) return exact;
 
   // Longest first prevents a broad alias from capturing a more specific snapshot.
   const alias = Object.keys(MODEL_PRICES)
     .sort((left, right) => right.length - left.length)
-    .find((name) => model.startsWith(`${name}-`));
+    .find((name) => model.replace(/-\d{4}-\d{2}-\d{2}$/, "") === name);
   return alias ? MODEL_PRICES[alias] : undefined;
 }
 
@@ -36,9 +36,9 @@ export function estimatedCostUsd(model: string, usage?: ModelUsage | null) {
   const price = modelPrice(model);
   if (!price || !usage) return null;
 
-  const input = Math.max(0, Number(usage.prompt_tokens ?? 0));
-  const cached = Math.min(input, Math.max(0, Number(usage.cached_tokens ?? 0)));
+  const { prompt_tokens: input, completion_tokens: output, cached_tokens: cached } = usage;
+  if (input == null || cached == null || output == null || cached > input ||
+    ![input, cached, output].every(n => Number.isSafeInteger(n) && n >= 0)) return null;
   const uncached = Math.max(0, input - cached);
-  const output = Math.max(0, Number(usage.completion_tokens ?? 0));
   return ((uncached * price.input) + (cached * price.cachedInput) + (output * price.output)) / 1_000_000;
 }

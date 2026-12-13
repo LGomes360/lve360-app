@@ -3,6 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
+import { aiBinding } from "../src/lib/ai/binding.ts";
 import dotenv from "dotenv";
 
 const cwd = process.cwd();
@@ -31,6 +32,11 @@ const requiredForLaunch = [
 
 const recommended = [
   "NEXT_PUBLIC_AMAZON_TAG",
+  "LVE_AI_PROJECT_ID",
+  "LVE_AI_KEY_ID",
+  "LVE_AI_PRODUCTION_PROJECT_ID",
+  "LVE_AI_PRODUCTION_KEY_ID",
+  "LVE_AI_ALLOW_SHARED_PROJECT",
   "OPENAI_MAIN_MODEL",
   "OPENAI_MINI_MODEL",
   "LVE_AI_COACH_MONTHLY_TURNS",
@@ -59,10 +65,16 @@ if (missingRecommended.length) {
   console.warn(`\nRecommended but missing: ${missingRecommended.join(", ")}`);
 }
 
+const binding = aiBinding();
+if (!binding.allowed || !binding.project || !binding.key) {
+  console.error("AI isolation preflight failed: check scoped project and key IDs.");
+  process.exitCode = 1;
+}
+
 if (missingRequired.length) {
   console.error(`\nMissing required launch env vars: ${missingRequired.join(", ")}`);
   console.error("\nFix these in your local .env.local and in Vercel Production/Preview environment variables before launch QA.");
   process.exit(1);
 }
 
-console.log("\nAll required launch env vars are present.");
+if (!process.exitCode) console.log("\nAll required launch env vars are present.");

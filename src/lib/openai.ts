@@ -3,6 +3,7 @@
 // gateway in src/lib/ai/gateway.ts instead of selecting models directly.
 
 import "server-only";
+import { aiBinding } from "@/lib/ai/binding";
 import OpenAI from "openai";
 import { extractResponsesText } from "@/lib/ai/responsesText";
 
@@ -17,7 +18,7 @@ export type CallOpts = {
   max?: number;           // alias of maxTokens
   temperature?: number;   // only sent to non-reasoning model families
   timeoutMs?: number;     // default 75s
-  singleAttempt?: boolean;
+  signal?: AbortSignal;
   reasoningEffort?: "none" | "low" | "medium" | "high" | "xhigh" | "max";
   safetyIdentifier?: string;
   responseFormat?: JsonSchemaResponseFormat;
@@ -50,7 +51,9 @@ let client: OpenAI | null = null;
 
 function getClient() {
   if (!process.env.OPENAI_API_KEY) throw new Error("OPENAI_API_KEY missing");
-  if (!client) client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+  const binding = aiBinding();
+  if (!binding.allowed) throw new Error("AI environment binding unavailable");
+  if (!client) client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY, project: binding.project ?? null });
   return client;
 }
 
@@ -134,11 +137,8 @@ export async function callOpenAI(
 
   const body = toResponsesPayload(model, messages, opts);
 
-  const resp = await new Promise<any>((resolve, reject) => {
-    const t = setTimeout(() => reject(new Error(`OpenAI Responses timeout after ${timeoutMs} ms`)), timeoutMs);
-    const requestOptions = opts.singleAttempt ? { maxRetries: 0, timeout: timeoutMs } : undefined;
-    getClient().responses.create(body, requestOptions).then((r) => { clearTimeout(t); resolve(r); })
-      .catch((e) => { clearTimeout(t); reject(e); });
+  const resp = await getClient().responses.create(body, {
+    maxRetries: 0, timeout: timeoutMs, signal: opts.signal,
   });
 
   const text = extractResponsesText(resp);

@@ -1,6 +1,6 @@
 import "server-only";
 
-import { generateAI } from "@/lib/ai/gateway";
+import { generateAI, parseGeneration } from "@/lib/ai/gateway";
 import {
   buildRoutineCopilotProposal,
   type RoutineCopilotExtraction,
@@ -57,7 +57,7 @@ export async function organizeRoutineInstructions({
       timeoutMs: 20_000,
       temperature: 0,
     });
-    return buildRoutineCopilotProposal({ sourceText, kind, existingName, extraction: parseJsonObject(response.text) });
+    return buildRoutineCopilotProposal({ sourceText, kind, existingName, extraction: await parseGeneration(response, parseJsonObject) });
   } catch {
     console.warn("[routine-copilot] extraction unavailable; using deterministic organizer");
     return buildRoutineCopilotProposal({ sourceText, kind, existingName });

@@ -19,7 +19,7 @@ export async function POST(req: NextRequest) {
     }
 
     const result = await generateStackForSubmission(submissionId, {
-      requiredOwnerId: founder,
+      requiredOwnerId: founder, actorId: founder, source: "test",
       forceRegenerate: true,
       generationReason: "developer-test",
     });

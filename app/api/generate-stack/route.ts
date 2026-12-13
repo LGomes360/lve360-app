@@ -61,6 +61,8 @@ async function callGenerator(
     maxItems?: number;
     inputSnapshotHash?: string;
     generationReason?: string;
+    actorId?: string | null;
+    source?: "internal" | "refresh" | "test" | "intake";
     supersedesStackId?: string | null;
   }
 ): Promise<any> {
@@ -71,6 +73,8 @@ async function callGenerator(
       maxItems?: number;
       inputSnapshotHash?: string;
       generationReason?: string;
+    actorId?: string | null;
+    source?: "internal" | "refresh" | "test" | "intake";
       supersedesStackId?: string | null;
     }
   ) => Promise<any>;
@@ -319,11 +323,13 @@ export async function POST(req: NextRequest) {
     const trustedInternalRequest = Boolean(
       internalSecret && req.headers.get("authorization") === `Bearer ${internalSecret}`
     );
+    let actorId: string | null = null;
     if (isPaidTier(tier) && !trustedInternalRequest) {
       const entitlement = await getRequestEntitlement();
       if (!entitlement.user) {
         return NextResponse.json({ ok: false, error: "unauthorized" }, { status: 401 });
       }
+      actorId = entitlement.user.id;
       if (!entitlement.paid || entitlement.user.id !== submission.user_id) {
         return NextResponse.json({ ok: false, error: "premium_required" }, { status: 403 });
       }
@@ -339,6 +345,8 @@ try {
     callGenerator(submissionId, {
       mode,
       maxItems: mode === "free" ? 12 : undefined,
+      actorId,
+      source: trustedInternalRequest ? "internal" : "intake",
       generationReason: generationSource === "blueprint-refresh" ? "member-refresh" : "initial",
     }),
     HARD_TIMEOUT_MS

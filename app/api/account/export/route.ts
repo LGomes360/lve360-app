@@ -35,7 +35,7 @@ export async function GET() {
     { label: "goals", table: "goals", column: "user_id", value: user.id },
     { label: "check_ins", table: "logs", column: "user_id", value: user.id },
     { label: "ai_summaries", table: "ai_summaries", column: "user_id", value: user.id },
-    { label: "ai_generation_ledger", table: "ai_generation_ledger", column: "user_id", value: user.id },
+    { label: "ai_generation_ledger", table: "ai_generation_ledger", select: "id,user_id,task,capability,prompt_version,requested_model,model_used,fallback_used,status,prompt_tokens,cached_input_tokens,completion_tokens,reasoning_tokens,total_tokens,latency_ms,estimated_cost_usd,error_code,created_at", column: "user_id", value: user.id },
     { label: "ai_weekly_syntheses", table: "ai_weekly_syntheses", column: "user_id", value: user.id },
     { label: "ai_coaching_turns", table: "ai_coaching_turns", column: "user_id", value: user.id },
     { label: "practices", table: "practices", column: "user_id", value: user.id },

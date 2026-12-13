@@ -8,6 +8,8 @@ declare module "@/lib/generateStack" {
     forceRegenerate?: boolean;
     inputSnapshotHash?: string;
     generationReason?: string;
+    actorId?: string | null;
+    source?: "internal" | "refresh" | "test" | "intake";
     supersedesStackId?: string | null;
   }
   // Ambient declaration so TS accepts the second argument for now.

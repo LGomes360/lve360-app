@@ -3,7 +3,7 @@ import "server-only";
 import { createHash } from "node:crypto";
 
 import { identityLabel, type IdentityDirection } from "@/lib/activation";
-import { generateAI } from "@/lib/ai/gateway";
+import { generateAI, parseGeneration } from "@/lib/ai/gateway";
 import {
   DAILY_INTENTION_PROMPT_VERSION,
   DAILY_INTENTION_GROUNDING_KEYS,
@@ -229,7 +229,7 @@ export async function generateDailyIntentionSuggestions(
       timeoutMs: 20_000,
       temperature: 0.3,
     });
-    const parsed = parseDailyIntentionSuggestions(JSON.parse(response.text), context.identityDirection, personalization);
+    const parsed = await parseGeneration(response, text => parseDailyIntentionSuggestions(JSON.parse(text), context.identityDirection, personalization));
     return { suggestions: parsed, source: "ai", contextHash, identityDirection: context.identityDirection };
   } catch {
     console.warn("[daily-intention] suggestion generation unavailable; using grounded defaults");

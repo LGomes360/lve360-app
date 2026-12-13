@@ -1,5 +1,6 @@
 import "server-only";
 
+import { randomUUID } from "node:crypto";
 import { generateAI } from "@/lib/ai/gateway";
 import { evidenceOptionByName, retrieveCoachEvidence, type CoachEvidenceOption } from "@/lib/coachEvidence";
 import { deterministicCoachTask } from "@/lib/coachIntent";
@@ -1055,16 +1056,19 @@ export async function generateCoachAnswer(userId: string, question: string, cont
     return { validated, rendered, report };
   };
 
+  const operationId = randomUUID();
+  let firstFinish: ((accepted: boolean) => Promise<void>) | undefined;
   let firstProposal: StructuredCoachAnswer | null = null;
   try {
     const response = await generateAI({
-      task: "contextual_coach",
+      task: "contextual_coach", operationId,
       userId,
       messages: prompt(question, context),
       maxTokens: 650,
       timeoutMs: 20_000,
       temperature: 0.2,
     });
+    firstFinish = response.finish;
     firstProposal = parseStructuredCoachAnswer(response.text, context.intent, validSourceIds, allowedNames);
   } catch {
     fallbackReason = "model_unavailable";
@@ -1081,12 +1085,13 @@ export async function generateCoachAnswer(userId: string, question: string, cont
     repairReason = "parse_failed";
   }
 
+  await firstFinish?.(Boolean(firstProposal && finalReport?.passed));
   if (!fallbackReason && finalReport && !finalReport.passed) {
     regenerationCount = 1;
     repairReason ??= "task_validation_failed";
     try {
       const repairResponse = await generateAI({
-        task: "contextual_coach",
+        task: "contextual_coach", operationId,
         userId,
         messages: prompt(question, context, repairInstruction(finalReport)),
         maxTokens: 650,
@@ -1099,7 +1104,9 @@ export async function generateCoachAnswer(userId: string, question: string, cont
         finalValidated = repaired.validated;
         finalRendered = repaired.rendered;
         finalReport = repaired.report;
+        await repairResponse.finish(repaired.report.passed);
       } else {
+        await repairResponse.finish(false);
         fallbackReason = "repair_failed";
       }
     } catch {
