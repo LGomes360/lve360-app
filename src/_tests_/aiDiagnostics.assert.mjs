@@ -8,7 +8,8 @@ import ts from "typescript";
 // in-memory dependencies. No process credentials or networking in this context.
 const founderId = "10000000-0000-4000-8000-000000000001";
 const env = { NODE_ENV: "production", VERCEL_ENV: "preview", LVE360_FOUNDER_USER_ID: founderId,
-  OPENAI_API_KEY: "synthetic-only", OPENAI_MINI_MODEL: "test-mini", OPENAI_MAIN_MODEL: "test-main" };
+  LVE_AI_PROJECT_ID: "proj_dev", LVE_AI_KEY_ID: "key_dev",
+  LVE_AI_PRODUCTION_PROJECT_ID: "proj_prod", LVE_AI_PRODUCTION_KEY_ID: "key_prod", OPENAI_API_KEY: "synthetic-only", OPENAI_MINI_MODEL: "test-mini", OPENAI_MAIN_MODEL: "test-main" };
 const sensitive = "private-sentinel";
 const failure = { status: 429, code: sensitive, message: sensitive };
 const calls = [], rows = [], logs = [], limits = [];
@@ -22,6 +23,11 @@ const admin = {
   from(table) {
     assert.equal(table, "ai_generation_ledger");
     return {
+      update: patch => ({ eq: (_, id) => ({ is: () => {
+        const row = rows.find(r => r.id === id);
+        if (row && row.application_outcome === null) Object.assign(row, patch);
+        return {};
+      } }) }),
       select: () => ({ limit: () => ({ error: ledgerDown ? failure : null }) }),
       async insert(row) {
         if (insertFails) return { error: failure };
@@ -31,6 +37,7 @@ const admin = {
     };
   },
 };
+let simulate;
 class FakeProvider {
   models = { list: async () => {
     catalogCalls++;
@@ -39,6 +46,7 @@ class FakeProvider {
   } };
   responses = { create: async (body, options) => {
     calls.push({ body, options });
+    if (simulate) return simulate();
     if (body.model === failModel) throw failure;
     return { model: body.model + "-actual", output_text: output,
       usage: { input_tokens: 13, output_tokens: 5, input_tokens_details: { cached_tokens: 2 } } };
@@ -57,14 +65,14 @@ function load(file) {
   });
   runInNewContext(outputText, {
     exports, process: { env }, console: { warn: (...args) => logs.push(args) },
-    URL, setTimeout, clearTimeout,
+    URL, AbortController, setTimeout, clearTimeout,
     require: name => { assert.ok(Object.hasOwn(modules, name), name); return modules[name]; },
   }, { filename: file });
   return exports;
 }
 modules["./productModeConfig"] = load("src/lib/productModeConfig.ts");
 modules["./promptVersions.ts"] = load("src/lib/ai/promptVersions.ts");
-for (const name of ["productMode", "ai/modelConfig", "ai/modelPricing", "ai/responsesText",
+for (const name of ["productMode", "ai/binding", "ai/modelConfig", "ai/modelPricing", "ai/responsesText",
   "openai", "ai/gateway", "ai/founderDiagnostics"]) {
   modules["@/lib/" + name] = load("src/lib/" + name + ".ts");
 }
@@ -122,7 +130,7 @@ for (const { body, options } of calls) {
   assert.equal(body.max_output_tokens, 256);
   assert.equal(body.input[0].content, "Reply exactly: ok");
   assert.equal(options.maxRetries, 0);
-  assert.equal(options.timeout, 10_000);
+  assert.ok(options.timeout > 0 && options.timeout <= 10_000);
 }
 assert.ok(rows.every(r => r.user_id === founderId && r.status === "succeeded" &&
   r.model_used === r.requested_model + "-actual" && !r.fallback_used && r.total_tokens === 18 &&
@@ -146,7 +154,7 @@ for (failModel of ["test-mini", undefined]) {
 }
 const member = await modules["@/lib/ai/gateway"].generateAI({ task: "today_brief", messages: sensitive });
 assert.equal(member.text, output, "ordinary member generation survives a ledger outage");
-assert.equal(calls.at(-1).options, undefined);
+assert.equal(calls.at(-1).options.maxRetries, 0);
 assert.doesNotMatch(JSON.stringify({ logs, rows, paid, failed }), /private-sentinel|synthetic-only|Reply exactly/);
 
 let owner;
@@ -176,3 +184,66 @@ assert.doesNotMatch(generator, /gen\.intake\.check|evidence\.lookup|evidence\.fu
 assert.doesNotMatch(readFileSync("app/api/generate-stack/route.ts", "utf8"),
   /logFailure\([^)]*\bbody\b|console\.error\([^)]*\b(?:err|error|genErr|msg)\s*\)/);
 console.log("Founder diagnostics and gateway accounting passed with stubbed dependencies.");
+insertFails = false;
+env.VERCEL_ENV = "preview";
+const { aiBinding } = modules["@/lib/ai/binding"];
+assert.equal(aiBinding(env).allowed, true);
+for (const override of [{ LVE_AI_KEY_ID: "key_prod" }, { LVE_AI_PROJECT_ID: "proj_prod" },
+  { LVE_AI_PROJECT_ID: "" }, { LVE_AI_KEY_ID: "sk-not-an-id" }, { VERCEL_ENV: "production" }]) {
+  assert.equal(aiBinding({ ...env, ...override }).allowed, false);
+}
+assert.equal(aiBinding({ ...env, LVE_AI_KEY_ID: "key_prod", LVE_AI_PROJECT_ID: "proj_prod",
+  LVE_AI_ALLOW_SHARED_PROJECT: "true" }).allowed, true);
+const { generateAI, parseGeneration } = modules["@/lib/ai/gateway"];
+const args = { task: "today_brief", userId: founderId, messages: sensitive };
+const fixture = { model: "gpt-5-mini", id: "resp_synthetic", _request_id: "req_synthetic",
+  output_text: "bad json", usage: { input_tokens: 100, output_tokens: 10,
+  input_tokens_details: { cached_tokens: 50 }, output_tokens_details: { reasoning_tokens: 8 } } };
+let tries = 0;
+simulate = () => { if (!tries++) throw failure; return fixture; };
+const generated = await generateAI(args);
+const [retry, success] = rows.slice(-2);
+assert.equal(tries, 2);
+assert.equal(retry.generation_id, success.generation_id);
+assert.notEqual(retry.id, success.id);
+assert.equal(success.attempt_number, 2);
+assert.equal(success.environment, "preview");
+assert.equal(success.actor_kind, "founder");
+assert.equal(success.provider_project, "proj_dev");
+assert.equal(success.provider_response_id, fixture.id);
+assert.equal(success.provider_request_id, fixture._request_id);
+assert.equal(success.reasoning_tokens, 8);
+assert.equal(success.estimated_cost_usd, (50 * .25 + 50 * .025 + 10 * 2) / 1e6);
+await assert.rejects(parseGeneration(generated, JSON.parse));
+await generated.finish(true);
+assert.equal(success.application_outcome, "rejected");
+simulate = () => ({ ...fixture, usage: { input_tokens: 12 }, id: sensitive });
+const op = crypto.randomUUID();
+for (const task of ["blueprint_narrative", "blueprint_repair"]) {
+  await generateAI({ ...args, task, operationId: op, actorId: founderId, userId: "subject" });
+  const row = rows.at(-1);
+  assert.equal(row.operation_id, op);
+  assert.equal(row.actor_kind, "founder");
+  assert.equal(row.user_id, "subject");
+  assert.equal(row.provider_response_id, null);
+  assert.equal(row.usage_coverage, "partial");
+  assert.equal(row.estimated_cost_usd, null);
+}
+await generateAI({ ...args, task: "blueprint_safety", source: "internal" });
+assert.equal(rows.at(-1).actor_kind, "system");
+assert.equal(rows.at(-1).actor_id, null);
+let complete;
+simulate = () => new Promise(resolve => { complete = resolve; });
+const beforeTimeout = calls.length;
+await assert.rejects(generateAI({ ...args, timeoutMs: 15 }), /timeout/);
+complete(fixture);
+await new Promise(resolve => setTimeout(resolve, 5));
+assert.equal(rows.at(-1).application_outcome, "timeout");
+assert.equal(calls.length, beforeTimeout + 1);
+const controller = new AbortController();
+const aborted = generateAI({ ...args, signal: controller.signal });
+controller.abort();
+await assert.rejects(aborted, /aborted/);
+assert.equal(rows.at(-1).application_outcome, "aborted");
+assert.doesNotMatch(JSON.stringify(rows), /private-sentinel|synthetic-only/);
+console.log("Attribution, retry, timeout, validation and isolation fixtures passed.");

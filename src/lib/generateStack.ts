@@ -19,7 +19,8 @@ import { applySafetyChecks } from "@/lib/safetyCheck";
 import { applySafetyEvaluationToMarkdown } from "@/lib/safetyEngine";
 import { enrichAffiliateLinks, buildAmazonSearchLink } from "@/lib/affiliateLinks";
 import { getTopCitationsFor } from "@/lib/evidence";
-import { generateAI } from "@/lib/ai/gateway";
+import { randomUUID } from "node:crypto";
+import { generateAI, finishOperation } from "@/lib/ai/gateway";
 import { candidateModels, type AiTask } from "@/lib/ai/modelConfig";
 import {
   buildNormalizedCurrentStackLedger,
@@ -69,6 +70,8 @@ export interface GenerateOptions {
   forceRegenerate?: boolean; // kept for parity / future use
   inputSnapshotHash?: string;
   generationReason?: string;
+    actorId?: string | null;
+    source?: "internal" | "refresh" | "test" | "intake";
   supersedesStackId?: string | null;
 }
 
@@ -128,12 +131,14 @@ const wait = (ms:number)=>new Promise(res=>setTimeout(res, ms));
 // ----------------------------------------------------------------------------
 // Task-aware AI caller
 // ----------------------------------------------------------------------------
-async function callChatWithRetry(
+async function generatePass(
+  attribution: Pick<GenerateOptions, "actorId" | "source"> & { operationId: string },
   task: AiTask,
   msgs: ChatMsg[],
   opts?: { maxTokens?: number; timeoutMs?: number; userId?: string | null }
 ): Promise<any> {
   return generateAI({
+    ...attribution,
     task,
     messages: msgs,
     userId: opts?.userId,
@@ -1610,6 +1615,18 @@ function applyLinkPolicy(items: StackItem[], sub: any, mode: GenerateMode): Stac
 // Main export (accepts either string id OR {submissionId})
 // ----------------------------------------------------------------------------
 export async function generateStackForSubmission(arg: string | { submissionId: string }, options?: GenerateOptions) {
+  const operationId = randomUUID();
+  try {
+    const result = await generateReport(arg, options, operationId);
+    if (result.raw?.stack_id) await finishOperation(operationId, true, result.raw.stack_id);
+    return result;
+  } catch (error) {
+    await finishOperation(operationId, false);
+    throw error;
+  }
+}
+
+async function generateReport(arg: string | { submissionId: string }, options: GenerateOptions | undefined, operationId: string) {
   const id = typeof arg === "string" ? arg : arg?.submissionId;
   if (!id) throw new Error("submissionId required");
   if (!process.env.OPENAI_API_KEY) throw new Error("OPENAI_API_KEY missing");
@@ -1631,6 +1648,12 @@ export async function generateStackForSubmission(arg: string | { submissionId: s
   let modelUsed: string = "unknown";
   let promptTokens: number | null = null;
   let completionTokens: number | null = null;
+  async function callChatWithRetry(...args: [AiTask, ChatMsg[], { maxTokens?: number; timeoutMs?: number; userId?: string | null }?]) {
+    const result = await generatePass({ operationId, actorId: options?.actorId, source: options?.source }, ...args);
+    if (result.usage?.prompt_tokens != null) promptTokens = (promptTokens ?? 0) + result.usage.prompt_tokens;
+    if (result.usage?.completion_tokens != null) completionTokens = (completionTokens ?? 0) + result.usage.completion_tokens;
+    return result;
+  }
   function extractFromAnswers(sub: any) {
   // answers can be: array of fields OR already-normalized object
   const answers = sub?.engine_input_json ?? sub?.answers ?? [];
@@ -1862,8 +1885,6 @@ tableMd = sanitizeBlueprintTable(
 
 
 // token accounting (if available)
-if (resA?.usage?.prompt_tokens) promptTokens = (promptTokens ?? 0) + (resA.usage.prompt_tokens ?? 0);
-if (resA?.usage?.completion_tokens) completionTokens = (completionTokens ?? 0) + (resA.usage.completion_tokens ?? 0);
 modelUsed = resA?.modelUsed ?? modelUsed;
 
 // ---- Local fallback for Pass B (no LLM) ------------------------------------
@@ -2055,8 +2076,6 @@ dosingMd = ensureContraCurrentStackCoverage(
 
 
 // token accounting (wrapper exposes usage.*)
-if (resB?.usage?.prompt_tokens) promptTokens = (promptTokens ?? 0) + (resB.usage.prompt_tokens ?? 0);
-if (resB?.usage?.completion_tokens) completionTokens = (completionTokens ?? 0) + (resB.usage.completion_tokens ?? 0);
 modelUsed = resB?.modelUsed ?? modelUsed;
 
   const PASSC_REQUIRED = [
@@ -2210,8 +2229,6 @@ if (missing.length) {
 }
 
 // token accounting
-if (resC?.usage?.prompt_tokens) promptTokens = (promptTokens ?? 0) + (resC.usage.prompt_tokens ?? 0);
-if (resC?.usage?.completion_tokens) completionTokens = (completionTokens ?? 0) + (resC.usage.completion_tokens ?? 0);
 modelUsed = resC?.modelUsed ?? modelUsed;
 
   // ---------- Stitch full Markdown in canonical user-facing order ----------

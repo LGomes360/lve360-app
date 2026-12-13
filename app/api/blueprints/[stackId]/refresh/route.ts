@@ -194,6 +194,7 @@ export async function POST(_req: Request, { params }: RouteContext) {
     const result = await generateStackForSubmission(submission.id, {
       mode: "premium",
       inputSnapshotHash,
+      actorId: entitlement.user.id, source: "refresh",
       generationReason: "member-refresh",
       supersedesStackId: latest?.id ?? selected.id,
     });
