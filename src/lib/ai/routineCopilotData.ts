@@ -58,8 +58,8 @@ export async function organizeRoutineInstructions({
       temperature: 0,
     });
     return buildRoutineCopilotProposal({ sourceText, kind, existingName, extraction: parseJsonObject(response.text) });
-  } catch (error) {
-    console.warn("[routine-copilot] extraction unavailable; using deterministic organizer", error);
+  } catch {
+    console.warn("[routine-copilot] extraction unavailable; using deterministic organizer");
     return buildRoutineCopilotProposal({ sourceText, kind, existingName });
   }
 }

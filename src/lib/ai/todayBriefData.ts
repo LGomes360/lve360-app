@@ -287,8 +287,8 @@ export async function getOrCreateTodayBrief(userId: string, localDate: string): 
       .single();
     if (error) throw error;
     return rowToBrief(data as TodayBriefRow, context);
-  } catch (error) {
-    console.warn("[today-brief] generation unavailable; using saved fallback", error);
+  } catch {
+    console.warn("[today-brief] generation unavailable; using saved fallback");
     const { data, error: updateError } = await admin
       .from("ai_today_briefs")
       .update({ generation_status: "failed", updated_at: new Date().toISOString() })

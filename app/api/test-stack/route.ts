@@ -1,11 +1,15 @@
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import { generateStackForSubmission } from "@/lib/generateStack";
+import { authorizePaidTest } from "@/lib/ai/founderDiagnostics";
 
 export async function POST(req: NextRequest) {
-  if (process.env.NODE_ENV === "production") {
+  if (process.env.NODE_ENV === "production" || process.env.VERCEL_ENV) {
     return NextResponse.json({ error: "not_found" }, { status: 404 });
   }
+
+  const founder = await authorizePaidTest(req, "test-stack");
+  if (typeof founder !== "string") return founder;
 
   try {
     const body = await req.json().catch(() => ({}));
@@ -15,15 +19,15 @@ export async function POST(req: NextRequest) {
     }
 
     const result = await generateStackForSubmission(submissionId, {
+      requiredOwnerId: founder,
       forceRegenerate: true,
       generationReason: "developer-test",
     });
 
     return NextResponse.json({ ok: true, result });
-  } catch (error: any) {
-    console.error("[test-stack] generation failed", error);
+  } catch {
     return NextResponse.json(
-      { ok: false, error: error?.message ?? "generation_failed" },
+      { ok: false, error: "generation_failed" },
       { status: 500 },
     );
   }

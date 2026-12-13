@@ -16,6 +16,8 @@ const results = runChecks([['a'], ['b'], ['c']], '.', (exe, args, options) => {
 assert.deepEqual(results.map(result => result.passed), [true, false, false]);
 const scripts = JSON.parse(fs.readFileSync(new URL('../../package.json', import.meta.url))).scripts;
 const checks = resolveChecks(scripts, suites);
+assert.ok(checks.some(args => args.at(-1).endsWith('aiGatewayBoundary.assert.mjs')));
+assert.ok(checks.some(args => args.at(-1).endsWith('aiDiagnostics.assert.mjs')));
 assert.ok(checks.some(args => args.at(-1).includes('personaRegression')));
 assert.ok(checks.some(args => args.at(-1).includes('pr178')));
 assert.ok(checks.some(args => args.at(-1).includes('pr177')));

@@ -27,7 +27,8 @@ assert.match(modelHealth, /process\.env\.VERCEL_ENV/);
 assert.match(modelHealth, /vercelEnvironment === "production"/);
 assert.match(modelHealth, /maxTokens: 256/);
 assert.match(modelHealth, /available_latest_models/);
-assert.match(modelHealth, /\.models\.list\(\)/);
+assert.match(modelHealth, /listAvailableModels\(\)/);
+assert.match(openai, /\.models\.list\(/);
 assert.match(openai, /extractResponsesText/);
 assert.doesNotMatch(openai, /k\.endsWith\("_text"\)/);
 

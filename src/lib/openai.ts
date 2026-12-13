@@ -2,6 +2,7 @@
 // Low-level OpenAI transport. Product features should call the task-aware
 // gateway in src/lib/ai/gateway.ts instead of selecting models directly.
 
+import "server-only";
 import OpenAI from "openai";
 import { extractResponsesText } from "@/lib/ai/responsesText";
 
@@ -16,6 +17,7 @@ export type CallOpts = {
   max?: number;           // alias of maxTokens
   temperature?: number;   // only sent to non-reasoning model families
   timeoutMs?: number;     // default 75s
+  singleAttempt?: boolean;
   reasoningEffort?: "none" | "low" | "medium" | "high" | "xhigh" | "max";
   safetyIdentifier?: string;
   responseFormat?: JsonSchemaResponseFormat;
@@ -50,6 +52,12 @@ function getClient() {
   if (!process.env.OPENAI_API_KEY) throw new Error("OPENAI_API_KEY missing");
   if (!client) client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
   return client;
+}
+
+// Read-only catalog metadata. Never invoke generation to discover model access.
+export async function listAvailableModels() {
+  const models = await getClient().models.list({ maxRetries: 0, timeout: 5_000 });
+  return models.data.map((model) => model.id);
 }
 
 function pickMaxTokens(opts?: CallOpts) {
@@ -128,7 +136,8 @@ export async function callOpenAI(
 
   const resp = await new Promise<any>((resolve, reject) => {
     const t = setTimeout(() => reject(new Error(`OpenAI Responses timeout after ${timeoutMs} ms`)), timeoutMs);
-    getClient().responses.create(body).then((r) => { clearTimeout(t); resolve(r); })
+    const requestOptions = opts.singleAttempt ? { maxRetries: 0, timeout: timeoutMs } : undefined;
+    getClient().responses.create(body, requestOptions).then((r) => { clearTimeout(t); resolve(r); })
       .catch((e) => { clearTimeout(t); reject(e); });
   });
 

@@ -2,6 +2,7 @@
 declare module "@/lib/generateStack" {
   export type GenerateMode = "free" | "premium";
   export interface GenerateOptions {
+    requiredOwnerId?: string;
     mode?: GenerateMode;
     maxItems?: number;
     forceRegenerate?: boolean;

@@ -119,7 +119,7 @@ export async function POST() {
     if (insertError) throw insertError;
 
     return NextResponse.json({ ok: true, summary });
-  } catch (error: any) {
-    return NextResponse.json({ ok: false, error: error?.message ?? "ai_failed" }, { status: 500 });
+  } catch {
+    return NextResponse.json({ ok: false, error: "ai_failed" }, { status: 500 });
   }
 }

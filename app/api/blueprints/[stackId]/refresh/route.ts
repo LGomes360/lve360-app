@@ -220,10 +220,7 @@ export async function POST(_req: Request, { params }: RouteContext) {
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : String(error);
     const validationFailed = errorMessage.startsWith("Refusing to persist health-item integrity failure:");
-    console.error("[blueprints/refresh] failed", {
-      submissionId,
-      message: errorMessage,
-    });
+    console.error("[blueprints/refresh] failed", { validationFailed });
     await recordProductEventSafely({
       user_id: entitlement.user.id,
       event_name: "blueprint_refresh_failed",

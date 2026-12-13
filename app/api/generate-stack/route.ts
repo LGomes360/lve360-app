@@ -120,7 +120,7 @@ async function waitForSubmissionByTally(
       .maybeSingle();
 
     if (error) {
-      console.error("[generate-stack] Error checking submission:", error);
+      console.error("[generate-stack] Error checking submission");
       break;
     }
     if (data?.id) return data.id;
@@ -157,24 +157,24 @@ async function countItemsForStack(stackId: string): Promise<number> {
     .select("*", { count: "exact", head: true })
     .eq("stack_id", stackId);
   if (error) {
-    console.error("[generate-stack] Count error:", error);
+    console.error("[generate-stack] Count error");
     return 0;
   }
   return count ?? 0;
 }
 
-async function logFailure(source: string, message: string, payload: unknown): Promise<void> {
+async function logFailure(reason: "submission_pending" | "submission_missing" | "timeout" | "generation_failed" | "internal_error"): Promise<void> {
   try {
     await supabaseAdmin.from("webhook_failures").insert({
       // let DB default handle id if present
-      source,
+      source: "generate-stack",
       event_type: "generator_error",
-      error_message: String(message).slice(0, 500),
+      error_message: reason,
       severity: "error",
-      payload_json: JSON.stringify(payload ?? {}),
+      payload_json: "{}",
     });
-  } catch (e) {
-    console.warn("[generate-stack] failed to log error:", e);
+  } catch {
+    console.warn("[generate-stack] failed to log error");
   }
 }
 
@@ -286,17 +286,14 @@ export async function POST(req: NextRequest) {
       ? requestedSource
       : "unknown";
 
-    console.info("[API] /api/generate-stack received:", { submissionId, tallyShort, generationSource });
-
     // Resolve tally → UUID if needed (tolerate webhook lag)
     if (!submissionId && tallyShort) {
       submissionId = await waitForSubmissionByTally(tallyShort);
       if (!submissionId) {
         const msg = `Submission not found yet for tally_submission_id=${tallyShort}`;
-        await logFailure("generate-stack", msg, { body });
+        await logFailure("submission_pending");
         return NextResponse.json({ ok: false, error: msg }, { status: 409 });
       }
-      console.info("[API] Resolved tally_submission_id ->", submissionId);
     }
 
     if (!submissionId) {
@@ -308,7 +305,7 @@ export async function POST(req: NextRequest) {
     const submission = await fetchSubmissionBasics(submissionId);
     if (!submission?.id) {
       const msg = `Submission ${submissionId} not found`;
-      await logFailure("generate-stack", msg, { submissionId });
+      await logFailure("submission_missing");
       return NextResponse.json({ ok: false, error: msg }, { status: 404 });
     }
 
@@ -349,12 +346,8 @@ try {
 
 } catch (genErr: unknown) {
   const isTimeout = genErr instanceof TimeoutError;
-  const msg = isTimeout
-    ? "Generation timed out. Returning safe fallback."
-    : (genErr as any)?.message ?? String(genErr);
-
-  console.error("[generate-stack] generator soft-fail:", msg);
-  await logFailure("generate-stack", msg, { submissionId, mode });
+  console.error("[generate-stack] generator failed", { isTimeout });
+  await logFailure(isTimeout ? "timeout" : "generation_failed");
 
   return NextResponse.json(
     {
@@ -395,9 +388,6 @@ if (stackIdStr && typeof result?.markdown === "string" && result.markdown.trim()
     generationSource,
   });
   console.info("[generate-stack] report email result", {
-    submissionId: submission.id,
-    stackId: stackIdStr,
-    generationSource,
     emailStatus: email.status,
   });
 }
@@ -428,10 +418,9 @@ return NextResponse.json(
       },
       { status: 200 }
     );
-  } catch (err: unknown) {
-    const msg = (err as any)?.message ? String((err as any).message) : String(err);
-    console.error("[generate-stack] Unhandled error:", err);
-    await logFailure("generate-stack", msg, { submissionId });
-    return NextResponse.json({ ok: false, error: msg }, { status: 500 });
+  } catch {
+    console.error("[generate-stack] Unhandled error");
+    await logFailure("internal_error");
+    return NextResponse.json({ ok: false, error: "generation_failed" }, { status: 500 });
   }
 }

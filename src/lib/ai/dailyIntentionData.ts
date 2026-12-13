@@ -231,8 +231,8 @@ export async function generateDailyIntentionSuggestions(
     });
     const parsed = parseDailyIntentionSuggestions(JSON.parse(response.text), context.identityDirection, personalization);
     return { suggestions: parsed, source: "ai", contextHash, identityDirection: context.identityDirection };
-  } catch (error) {
-    console.warn("[daily-intention] suggestion generation unavailable; using grounded defaults", error);
+  } catch {
+    console.warn("[daily-intention] suggestion generation unavailable; using grounded defaults");
     return { suggestions: fallback, source: "fallback", contextHash, identityDirection: context.identityDirection };
   }
 }

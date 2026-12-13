@@ -63,6 +63,7 @@ export type ChatMsg = { role: "system" | "user" | "assistant"; content: string }
 
 type GenerateMode = "free" | "premium";
 export interface GenerateOptions {
+  requiredOwnerId?: string;
   mode?: GenerateMode;       // default inferred from submission
   maxItems?: number;         // hard cap (e.g., 3 for free) — only when provided
   forceRegenerate?: boolean; // kept for parity / future use
@@ -1128,7 +1129,7 @@ function lookupCuratedForCandidates(candidates: string[], limit = 3): string[] {
       const slugKey = toSlug(jsonKey);
       if (slugKey.includes(cand) || cand.includes(slugKey)) {
         const hits = getTopCitationsFromJson(jsonKey, limit);
-        if (hits.length) { console.log("evidence.fuzzy_match", { cand, jsonKey, hits }); return hits; }
+        if (hits.length) return hits;
       }
     }
   }
@@ -1143,7 +1144,6 @@ function attachEvidence(item: StackItem): StackItem {
   const curatedUrls = directUrls.length ? directUrls : lookupCuratedForCandidates(candidates, 3);
   const modelValid = sanitizeCitationsModel(item.citations ?? []);
   const final = curatedUrls.length ? curatedUrls : modelValid;
-  try { console.log("evidence.lookup", { rawName: item.name, normName, curatedCount: curatedUrls.length, keptFromModel: modelValid.length }); } catch {}
   return { ...item, name: displayName, citations: final.length ? final : null };
 }
 
@@ -1614,7 +1614,7 @@ export async function generateStackForSubmission(arg: string | { submissionId: s
   if (!id) throw new Error("submissionId required");
   if (!process.env.OPENAI_API_KEY) throw new Error("OPENAI_API_KEY missing");
 
-  const sub = await getSubmissionWithChildren(id);
+  const sub = await getSubmissionWithChildren(id, options?.requiredOwnerId);
   if (!sub) throw new Error(`Submission row not found for id=${id}`);
 
   const modeFromOpts: GenerateMode | undefined = options?.mode;
@@ -1769,7 +1769,7 @@ const recommendableSupplementLedger = buildEvidenceEligibleSupplementCandidates(
 );
 const missingRepeatedTallyItems = findMissingRepeatedTallyItems(sub, currentStackLedger);
 if (missingRepeatedTallyItems.length) {
-  console.warn("[gen.intake] repeated Tally fields missing from ledger", missingRepeatedTallyItems);
+  console.warn("[gen.intake] repeated Tally fields missing from ledger", missingRepeatedTallyItems.length);
   throw new Error(`Current stack ledger omitted repeated Tally items: ${missingRepeatedTallyItems.join(", ")}`);
 }
 if (currentStackLedger.some((item) =>
@@ -1811,35 +1811,6 @@ const baseClient = {
 const compactClient = summarizeForLLM(baseClient);
 const fullClient = { ...baseClient, age: age((baseClient as any).dob ?? null), today: TODAY };
 const currentNames = currentStackLedger.map((item) => item.name);
-console.info("[gen.intake.check]", {
-  normalized_goals: (baseClient as any).goals,
-  normalized_conditions: (baseClient as any).conditions,
-  normalized_medications: (baseClient as any).medications,
-  normalized_supplements: (baseClient as any).supplements,
-  normalized_hormones: (baseClient as any).hormones,
-  normalized_endocrine_active_supplements: (baseClient as any).endocrine_active_supplements,
-  medications_normalized_count: medicationsRaw.length,
-  supplements_normalized_count: supplementsRaw.length,
-  hormones_normalized_count: hormonesRaw.length,
-  endocrine_active_supplements_normalized_count: endocrineActiveRaw.length,
-  rejected_object_values_count: normalizationStats.rejectedObjectValues,
-  ledger_total_count: currentStackLedger.length,
-  ledger_medication_count: medicationsRaw.length,
-  ledger_supplement_count: supplementsRaw.length,
-  ledger_hormone_count: hormonesRaw.length,
-  ledger_endocrine_active_supplement_count: endocrineActiveRaw.length,
-  ledger_item_names: currentNames,
-  ledger_source_paths_by_item: Object.fromEntries(currentStackLedger.map((item) => [`${item.kind}:${item.name}`, item.source_paths])),
-  current_stack_rendered_count: currentStackLedger.length,
-  current_stack_ledger_total: currentStackLedger.length,
-  current_stack_medication_names: medicationsRaw.map((item) => item.name),
-  current_stack_supplement_names: supplementsRaw.map((item) => item.name),
-  current_stack_hormone_names: hormonesRaw.map((item) => item.name),
-  current_stack_source_fields: Object.fromEntries(currentStackLedger.map((item) => [
-    `${item.kind}:${item.name}`,
-    { labels: item.raw_labels, paths: item.source_paths },
-  ])),
-});
 // PASS A: Blueprint Table (mini first)
 console.info("[gen.passA:start]", { candidates: candidateModels("mini") });
 
@@ -2351,7 +2322,7 @@ const safetyInput = {
     .map((it) => ({ ...it, name: normalizeSupplementName(it.name ?? "") }));
   const enrichedShoppable: StackItem[] = await (async () => {
     try { const r = await enrichAffiliateLinks(normalizedForLinks as any); return asArray(r as any) as StackItem[]; }
-    catch (e) { console.warn("enrichAffiliateLinks failed; skipping enrichment.", e); return normalizedForLinks; }
+    catch { console.warn("enrichAffiliateLinks failed; skipping enrichment."); return normalizedForLinks; }
   })();
 
   const linkedShoppable = applyLinkPolicy(enrichedShoppable, baseClient, mode);
@@ -2459,7 +2430,7 @@ const safetyInput = {
   const canonicalReport = parseBlueprintReport(md);
   const canonicalIssues = validateBlueprintReport(canonicalReport);
   if (canonicalIssues.length) {
-    console.warn("[validation] canonical report issues", canonicalIssues);
+    console.warn("[validation] canonical report issues", canonicalIssues.length);
     throw new Error(`Refusing to persist invalid canonical report: ${canonicalIssues.join(", ")}`);
   }
   const reportProposals = extractReportRecommendationProposals(
@@ -2468,7 +2439,7 @@ const safetyInput = {
   );
   const integrityIssues = validateGeneratedHealthItemIntegrity(currentStackLedger, itemsForPersistence, reportProposals);
   if (integrityIssues.length) {
-    console.warn("[validation] health item integrity issues", integrityIssues);
+    console.warn("[validation] health item integrity issues", integrityIssues.length);
     throw new Error(`Refusing to persist health-item integrity failure: ${integrityIssues.join(", ")}`);
   }
   const persistedNames = new Set(itemsForPersistence.map((item) => itemKey(item.name)));
@@ -2500,13 +2471,7 @@ const safetyInput = {
     .map((item) => item.name);
   const complianceViolations = Array.from(md.matchAll(new RegExp(FORBIDDEN_COMPLIANCE_RE.source, "gi"))).map((match) => match[0]);
   if (preferenceLeaks.length || uuidLeaks.length || blueprintEligibilityViolations.length || shoppingEligibilityViolations.length || complianceViolations.length) {
-    console.warn("[validation] recommendation/shopping eligibility", {
-      preferenceLeaks,
-      uuidLeaks,
-      blueprintEligibilityViolations,
-      shoppingEligibilityViolations,
-      complianceViolations,
-    });
+    console.warn("[validation] recommendation/shopping eligibility failed");
     throw new Error("Report recommendation or shopping eligibility validation failed");
   }
 
@@ -2516,13 +2481,7 @@ const safetyInput = {
   const parity = validateCurrentStackParity(md, currentStackLedger);
   const blueprintMix = validateBlueprintMix(md);
   const malformedCurrentRows = malformedCurrentStackRows(md);
-  if (!parity.valid) console.warn("[validation] contraindication_current_stack_mismatch", parity.mismatch);
-  console.info("[validation] current stack parity", {
-    current_stack_rendered_count: currentStackLedger.filter((item) =>
-      sectionChunk(md, "## Current Stack").toLowerCase().includes(item.name.toLowerCase())
-    ).length,
-    contraindication_current_stack_mismatch: parity.mismatch,
-  });
+  if (!parity.valid) console.warn("[validation] contraindication_current_stack_mismatch", parity.mismatch.length);
   const ok = {
     wordCountOK: wc(md) >= targets.minWords,
     headingsValid: headingsOK(md),
@@ -2539,7 +2498,7 @@ const safetyInput = {
     console.warn("[validation] empty required section bodies:", emptySections);
   }
   if (!blueprintMix.valid) console.warn("[validation] invalid Blueprint recommendation mix", blueprintMix.counts);
-  if (malformedCurrentRows.length) console.warn("[validation] malformed Current Stack rows", malformedCurrentRows);
+  if (malformedCurrentRows.length) console.warn("[validation] malformed Current Stack rows", malformedCurrentRows.length);
   console.info("validation.targets", targets);
   console.info("validation.debug", { ...ok, actualWordCount: wc(md) });
 
@@ -2638,7 +2597,6 @@ const safetyInput = {
         }
       }
     } else if (error) {
-      console.error("Supabase stack insert error:", error);
       throw error;
     } else if (data && data.length > 0 && data[0]?.id) {
       parentRows = data;
@@ -2646,7 +2604,7 @@ const safetyInput = {
       createdNewStack = true;
     }
   } catch (err) {
-    console.error("Stacks persistence exception:", err);
+    console.error("Stacks persistence failed");
     throw err;
   }
 
@@ -2661,7 +2619,7 @@ const safetyInput = {
           const readableName = validItemName(it?.name);
           const safeName = readableName ? validItemName(normalizeSupplementName(readableName)) : null;
           if (!safeName) {
-            console.error("🚨 Blocking insert of invalid item", { stack_id: stackId, user_id, rawName: it?.name });
+            console.error("Blocking insert of invalid item");
             return null;
           }
           const citations = Array.isArray(it.citations) ? JSON.stringify(it.citations) : null;
@@ -2692,10 +2650,9 @@ const safetyInput = {
         .filter((r): r is StackItemRow => r !== null);
       if (rows.length > 0) {
         const { error } = await supabaseAdmin.from("stacks_items").insert(rows);
-        if (error) console.error("⚠️ Failed to insert stacks_items:", error);
-        else console.log(`✅ Inserted ${rows.length} stack items for stack ${stackId}`);
+        if (error) console.error("Failed to insert stacks_items");
       }
-    } catch (e) { console.warn("⚠️ stacks_items write failed:", e); }
+    } catch { console.warn("stacks_items write failed"); }
   }
 
   const tokens_used = (promptTokens ?? 0) + (completionTokens ?? 0);

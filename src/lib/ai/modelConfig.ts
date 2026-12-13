@@ -5,6 +5,8 @@ import { CONTEXTUAL_COACH_PROMPT_VERSION } from "./promptVersions.ts";
 export type AiCapability = "mini" | "main";
 
 export type AiTask =
+  | "model_probe_mini"
+  | "model_probe_main"
   | "blueprint_recommendations"
   | "blueprint_safety"
   | "blueprint_narrative"
@@ -29,6 +31,16 @@ const DEFAULT_MODELS = {
 } as const;
 
 const TASK_PROFILES: Record<AiTask, AiTaskProfile> = {
+  model_probe_mini: {
+    capability: "mini",
+    promptVersion: "model-probe-v1",
+    reasoningEffort: "low",
+  },
+  model_probe_main: {
+    capability: "main",
+    promptVersion: "model-probe-v1",
+    reasoningEffort: "low",
+  },
   blueprint_recommendations: {
     capability: "mini",
     promptVersion: "blueprint-recommendations-v1",
